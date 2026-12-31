@@ -1748,3 +1748,18 @@ button:focus-visible {
     height: 49px;
   }
 }
+
+#raceGameContainer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 450px;
+  overflow: hidden;
+  background: #397ca1;
+}
+
+#raceGameContainer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
