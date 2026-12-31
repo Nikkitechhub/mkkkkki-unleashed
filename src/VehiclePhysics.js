@@ -10,8 +10,13 @@ export class VehiclePhysics {
     this.rotationSpeed = 2.5;
 
     this.airControl = 1.4;
-    this.takeoffSpeed = 100;
-    this.rampThreshold = -0.18;
+
+    // Lower takeoff threshold.
+    this.takeoffSpeed = 35;
+
+    // Negative slope means an upward ramp
+    // in this game's canvas coordinate system.
+    this.rampThreshold = -0.12;
 
     this.reset();
   }
@@ -41,16 +46,24 @@ export class VehiclePhysics {
 
     this.previousGround = null;
     this.landingForce = 0;
+    this.takeoffCount = 0;
   }
 
   update(controls, terrainData, suspensionData, delta) {
-    const dt = Math.min(Math.max(delta, 0), 1 / 30);
+    const dt = Math.min(
+      Math.max(delta, 0),
+      1 / 30
+    );
 
     // --------------------------------
     // 1. Acceleration and braking
     // --------------------------------
 
-    if (controls.gas && this.fuel > 0 && this.condition > 0) {
+    if (
+      controls.gas &&
+      this.fuel > 0 &&
+      this.condition > 0
+    ) {
       this.speed += this.acceleration * dt;
       this.fuel -= 1.8 * dt;
     }
@@ -76,13 +89,20 @@ export class VehiclePhysics {
       this.nitro += 5 * dt;
     }
 
-    this.nitro = this.clamp(this.nitro, 0, 100);
+    this.nitro = this.clamp(
+      this.nitro,
+      0,
+      100
+    );
 
     // --------------------------------
     // 3. Speed resistance
     // --------------------------------
 
-    this.speed *= Math.pow(0.985, dt * 60);
+    this.speed *= Math.pow(
+      0.985,
+      dt * 60
+    );
 
     this.speed = this.clamp(
       this.speed,
@@ -100,47 +120,79 @@ export class VehiclePhysics {
 
     if (controls.leanForward) {
       this.angularVelocity +=
-        this.rotationSpeed * rotationMultiplier * dt;
+        this.rotationSpeed *
+        rotationMultiplier *
+        dt;
     }
 
     if (controls.leanBack) {
       this.angularVelocity -=
-        this.rotationSpeed * rotationMultiplier * dt;
+        this.rotationSpeed *
+        rotationMultiplier *
+        dt;
     }
 
-    this.angularVelocity *= Math.pow(0.94, dt * 60);
+    this.angularVelocity *= Math.pow(
+      0.94,
+      dt * 60
+    );
 
     this.angle += this.angularVelocity * dt;
 
     // --------------------------------
-    // 5. Ramp detection and takeoff
+    // 5. Detect ramp ahead of vehicle
     // --------------------------------
 
-    const slope = terrainData?.slope || 0;
+    const currentSlope =
+      terrainData?.slope || 0;
 
-    if (
+    const frontSlope = this.getSlopeAt(
+      this.x + this.vehicleWidth * 0.4,
+      terrainData
+    );
+
+    const rampSlope = Math.min(
+      currentSlope,
+      frontSlope
+    );
+
+    // --------------------------------
+    // 6. Ramp takeoff
+    // --------------------------------
+
+    const canTakeoff =
       this.onGround &&
-      this.speed > this.takeoffSpeed &&
-      slope < this.rampThreshold
-    ) {
+      this.speed >= this.takeoffSpeed &&
+      rampSlope <= this.rampThreshold;
+
+    if (canTakeoff) {
       this.onGround = false;
       this.airborne = true;
 
-      // Ramp angle creates upward launch velocity.
-      this.verticalSpeed = Math.min(
-        slope * this.speed * 1.15,
-        -180
+      const launchPower =
+        Math.abs(rampSlope) *
+        this.speed *
+        1.8;
+
+      this.verticalSpeed = -this.clamp(
+        launchPower,
+        220,
+        520
       );
 
-      this.angularVelocity += slope * 0.5;
+      this.angularVelocity +=
+        rampSlope * 0.5;
+
+      this.takeoffCount++;
     }
 
     // --------------------------------
-    // 6. Gravity and airborne movement
+    // 7. Gravity
     // --------------------------------
 
     if (!this.onGround) {
-      this.verticalSpeed += this.gravity * dt;
+      this.verticalSpeed +=
+        this.gravity * dt;
 
       this.verticalSpeed = Math.min(
         this.verticalSpeed,
@@ -151,7 +203,7 @@ export class VehiclePhysics {
     }
 
     // --------------------------------
-    // 7. Horizontal and vertical movement
+    // 8. Vehicle movement
     // --------------------------------
 
     const oldX = this.x;
@@ -160,11 +212,12 @@ export class VehiclePhysics {
     this.y += this.verticalSpeed * dt;
 
     // --------------------------------
-    // 8. Terrain alignment
+    // 9. Terrain alignment
     // --------------------------------
 
     if (this.onGround && terrainData) {
-      const targetAngle = terrainData.slope || 0;
+      const targetAngle =
+        terrainData.slope || 0;
 
       this.angle += (
         targetAngle - this.angle
@@ -172,10 +225,14 @@ export class VehiclePhysics {
     }
 
     // --------------------------------
-    // 9. Resource management
+    // 10. Resource management
     // --------------------------------
 
-    this.fuel = this.clamp(this.fuel, 0, 100);
+    this.fuel = this.clamp(
+      this.fuel,
+      0,
+      100
+    );
 
     this.condition = this.clamp(
       this.condition,
@@ -188,20 +245,78 @@ export class VehiclePhysics {
       this.x - oldX
     );
 
-    if (this.condition <= 0 || this.fuel <= 0) {
-      this.speed *= Math.pow(0.92, dt * 60);
+    if (
+      this.condition <= 0 ||
+      this.fuel <= 0
+    ) {
+      this.speed *= Math.pow(
+        0.92,
+        dt * 60
+      );
     }
 
     return {
-      finished: this.condition <= 0 || this.fuel <= 0,
+      finished:
+        this.condition <= 0 ||
+        this.fuel <= 0,
+
       distance: this.distanceTravelled,
       airborne: this.airborne,
       verticalSpeed: this.verticalSpeed,
-      speed: this.speed
+      speed: this.speed,
+      takeoffCount: this.takeoffCount
     };
   }
 
-  // Called when the suspension detects ground contact.
+  // Calculate terrain slope at a given world position.
+  getSlopeAt(x, terrainData) {
+    const points = terrainData?.points;
+
+    if (!points || points.length < 2) {
+      return terrainData?.slope || 0;
+    }
+
+    const sample = 20;
+
+    const left = this.getGroundHeight(
+      x - sample,
+      points
+    );
+
+    const right = this.getGroundHeight(
+      x + sample,
+      points
+    );
+
+    return Math.atan2(
+      right - left,
+      sample * 2
+    );
+  }
+
+  getGroundHeight(x, points) {
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+
+      if (x >= a.x && x <= b.x) {
+        const width = b.x - a.x;
+
+        if (width === 0) {
+          return a.y;
+        }
+
+        const t = (x - a.x) / width;
+
+        return a.y + (b.y - a.y) * t;
+      }
+    }
+
+    return points.length
+      ? points[points.length - 1].y
+      : 390;
+  }
+
   setGrounded(grounded) {
     const wasAirborne = this.airborne;
 
@@ -210,7 +325,9 @@ export class VehiclePhysics {
 
     if (this.onGround) {
       if (wasAirborne) {
-        this.landingForce = Math.abs(this.verticalSpeed);
+        this.landingForce = Math.abs(
+          this.verticalSpeed
+        );
       }
 
       this.verticalSpeed = 0;
@@ -247,6 +364,9 @@ export class VehiclePhysics {
   }
 
   clamp(value, min, max) {
-    return Math.max(min, Math.min(max, value));
+    return Math.max(
+      min,
+      Math.min(max, value)
+    );
   }
 }
