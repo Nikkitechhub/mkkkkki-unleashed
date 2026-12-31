@@ -9,6 +9,10 @@ export class VehiclePhysics {
     this.maxSpeed = 550;
     this.rotationSpeed = 2.5;
 
+    this.airControl = 1.4;
+    this.takeoffSpeed = 100;
+    this.rampThreshold = -0.18;
+
     this.reset();
   }
 
@@ -34,81 +38,190 @@ export class VehiclePhysics {
     this.vehicleHeight = 42;
 
     this.distanceTravelled = 0;
+
+    this.previousGround = null;
+    this.landingForce = 0;
   }
 
   update(controls, terrainData, suspensionData, delta) {
-    if (!this.onGround) {
-      this.verticalSpeed += this.gravity * delta;
-    }
+    const dt = Math.min(Math.max(delta, 0), 1 / 30);
 
-    if (controls.gas && this.fuel > 0) {
-      this.speed += this.acceleration * delta;
-      this.fuel -= 1.8 * delta;
+    // --------------------------------
+    // 1. Acceleration and braking
+    // --------------------------------
+
+    if (controls.gas && this.fuel > 0 && this.condition > 0) {
+      this.speed += this.acceleration * dt;
+      this.fuel -= 1.8 * dt;
     }
 
     if (controls.brake) {
-      this.speed -= this.brakePower * delta;
+      this.speed -= this.brakePower * dt;
     }
 
-    if (controls.nitro && this.nitro > 0 && this.fuel > 0) {
-      this.speed += 350 * delta;
-      this.nitro -= 22 * delta;
-      this.fuel -= 0.8 * delta;
+    // --------------------------------
+    // 2. Nitro
+    // --------------------------------
+
+    if (
+      controls.nitro &&
+      this.nitro > 0 &&
+      this.fuel > 0 &&
+      this.condition > 0
+    ) {
+      this.speed += 350 * dt;
+      this.nitro -= 22 * dt;
+      this.fuel -= 0.8 * dt;
     } else {
-      this.nitro += 5 * delta;
+      this.nitro += 5 * dt;
     }
 
-    this.speed *= Math.pow(0.985, delta * 60);
+    this.nitro = this.clamp(this.nitro, 0, 100);
 
-    this.speed = Math.max(
+    // --------------------------------
+    // 3. Speed resistance
+    // --------------------------------
+
+    this.speed *= Math.pow(0.985, dt * 60);
+
+    this.speed = this.clamp(
+      this.speed,
       -120,
-      Math.min(this.maxSpeed, this.speed)
+      this.maxSpeed
     );
 
+    // --------------------------------
+    // 4. Vehicle rotation
+    // --------------------------------
+
+    const rotationMultiplier = this.onGround
+      ? 1
+      : this.airControl;
+
     if (controls.leanForward) {
-      this.angularVelocity += this.rotationSpeed * delta;
+      this.angularVelocity +=
+        this.rotationSpeed * rotationMultiplier * dt;
     }
 
     if (controls.leanBack) {
-      this.angularVelocity -= this.rotationSpeed * delta;
+      this.angularVelocity -=
+        this.rotationSpeed * rotationMultiplier * dt;
     }
 
-    this.angularVelocity *= Math.pow(0.94, delta * 60);
+    this.angularVelocity *= Math.pow(0.94, dt * 60);
 
-    this.angle += this.angularVelocity * delta;
+    this.angle += this.angularVelocity * dt;
 
-    if (this.onGround) {
-      const targetAngle = terrainData.slope;
+    // --------------------------------
+    // 5. Ramp detection and takeoff
+    // --------------------------------
 
-      this.angle += (
-        targetAngle - this.angle
-      ) * Math.min(1, delta * 5);
+    const slope = terrainData?.slope || 0;
+
+    if (
+      this.onGround &&
+      this.speed > this.takeoffSpeed &&
+      slope < this.rampThreshold
+    ) {
+      this.onGround = false;
+      this.airborne = true;
+
+      // Ramp angle creates upward launch velocity.
+      this.verticalSpeed = Math.min(
+        slope * this.speed * 1.15,
+        -180
+      );
+
+      this.angularVelocity += slope * 0.5;
     }
+
+    // --------------------------------
+    // 6. Gravity and airborne movement
+    // --------------------------------
+
+    if (!this.onGround) {
+      this.verticalSpeed += this.gravity * dt;
+
+      this.verticalSpeed = Math.min(
+        this.verticalSpeed,
+        1000
+      );
+    } else {
+      this.verticalSpeed = 0;
+    }
+
+    // --------------------------------
+    // 7. Horizontal and vertical movement
+    // --------------------------------
 
     const oldX = this.x;
 
-    this.x += this.speed * delta;
+    this.x += this.speed * dt;
+    this.y += this.verticalSpeed * dt;
 
-    this.y += this.verticalSpeed * delta;
+    // --------------------------------
+    // 8. Terrain alignment
+    // --------------------------------
+
+    if (this.onGround && terrainData) {
+      const targetAngle = terrainData.slope || 0;
+
+      this.angle += (
+        targetAngle - this.angle
+      ) * Math.min(1, dt * 5);
+    }
+
+    // --------------------------------
+    // 9. Resource management
+    // --------------------------------
 
     this.fuel = this.clamp(this.fuel, 0, 100);
-    this.nitro = this.clamp(this.nitro, 0, 100);
-    this.condition = this.clamp(this.condition, 0, 100);
 
-    this.distanceTravelled += Math.max(0, this.x - oldX);
+    this.condition = this.clamp(
+      this.condition,
+      0,
+      100
+    );
+
+    this.distanceTravelled += Math.max(
+      0,
+      this.x - oldX
+    );
 
     if (this.condition <= 0 || this.fuel <= 0) {
-      this.speed *= Math.pow(0.92, delta * 60);
+      this.speed *= Math.pow(0.92, dt * 60);
     }
 
     return {
       finished: this.condition <= 0 || this.fuel <= 0,
-      distance: this.distanceTravelled
+      distance: this.distanceTravelled,
+      airborne: this.airborne,
+      verticalSpeed: this.verticalSpeed,
+      speed: this.speed
     };
   }
 
+  // Called when the suspension detects ground contact.
+  setGrounded(grounded) {
+    const wasAirborne = this.airborne;
+
+    this.onGround = Boolean(grounded);
+    this.airborne = !this.onGround;
+
+    if (this.onGround) {
+      if (wasAirborne) {
+        this.landingForce = Math.abs(this.verticalSpeed);
+      }
+
+      this.verticalSpeed = 0;
+    }
+  }
+
   applyLandingDamage(force) {
-    const damage = Math.max(0, (force - 450) * 0.025);
+    const damage = Math.max(
+      0,
+      (force - 450) * 0.025
+    );
 
     this.condition = this.clamp(
       this.condition - damage,
@@ -125,20 +238,15 @@ export class VehiclePhysics {
     );
   }
 
-  setGrounded(grounded) {
-    this.onGround = grounded;
-    this.airborne = !grounded;
-  }
-
-  clamp(value, min, max) {
-    return Math.max(min, Math.min(max, value));
-  }
-
   getPosition() {
     return {
       x: this.x,
       y: this.y,
       angle: this.angle
     };
+  }
+
+  clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
   }
 }
