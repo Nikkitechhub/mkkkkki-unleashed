@@ -53,6 +53,10 @@ export class GameEngine {
     };
   }
 
+  // --------------------------------
+  // START RACE
+  // --------------------------------
+
   start() {
     this.stopLoop();
 
@@ -72,19 +76,27 @@ export class GameEngine {
     this.obstacles.reset();
     this.effects.reset();
 
-    this.input.enable();
-
-    // Establish initial ground contact.
+    // Generate initial terrain.
     const initialTerrain = this.terrain.update(
       this.physics.x,
       0
     );
 
+    // Place vehicle directly on the terrain.
+    this.physics.y =
+      initialTerrain.height - 50;
+
+    // Establish initial ground contact.
     this.suspension.update(
       this.physics,
       initialTerrain,
       0
     );
+
+    this.jumpSystem.previousGrounded =
+      this.physics.onGround;
+
+    this.input.enable();
 
     this.draw();
     this.onUpdate(this.getState());
@@ -98,8 +110,16 @@ export class GameEngine {
     this.state = this.createInitialState();
   }
 
+  // --------------------------------
+  // GAME LOOP
+  // --------------------------------
+
   loop(timestamp) {
-    if (!this.running || this.paused || this.finished) {
+    if (
+      !this.running ||
+      this.paused ||
+      this.finished
+    ) {
       return;
     }
 
@@ -107,7 +127,8 @@ export class GameEngine {
       this.lastTime = timestamp;
     }
 
-    const rawDelta = (timestamp - this.lastTime) / 1000;
+    const rawDelta =
+      (timestamp - this.lastTime) / 1000;
 
     const delta = Math.min(
       Math.max(rawDelta, 0),
@@ -124,6 +145,7 @@ export class GameEngine {
     }
 
     this.draw();
+
     this.onUpdate(this.getState());
 
     if (this.shouldFinish()) {
@@ -136,6 +158,10 @@ export class GameEngine {
     );
   }
 
+  // --------------------------------
+  // MAIN UPDATE
+  // --------------------------------
+
   update(delta) {
     const controls = this.input.getControls();
 
@@ -145,14 +171,15 @@ export class GameEngine {
       delta
     );
 
-    // 2. Update suspension using current vehicle position.
-    const initialSuspension = this.suspension.update(
-      this.physics,
-      terrainData,
-      delta
-    );
+    // 2. Detect current ground contact BEFORE physics.
+    const initialSuspension =
+      this.suspension.update(
+        this.physics,
+        terrainData,
+        delta
+      );
 
-    // 3. Apply acceleration, braking and vehicle movement.
+    // 3. Update vehicle physics.
     const physicsData = this.physics.update(
       controls,
       terrainData,
@@ -160,14 +187,33 @@ export class GameEngine {
       delta
     );
 
-    // 4. Recalculate ground contact after movement.
-    const suspensionData = this.suspension.update(
-      this.physics,
-      terrainData,
-      delta
-    );
+    // 4. Detect landing only when descending or grounded.
+    let suspensionData;
 
-    // 5. Detect takeoff and landing.
+    if (
+      this.physics.airborne &&
+      this.physics.verticalSpeed < 0
+    ) {
+      // Vehicle is moving upward.
+      // Do not allow suspension to cancel takeoff.
+      suspensionData = {
+        grounded: false,
+        ground: terrainData.height,
+        leftWheelY: terrainData.height,
+        rightWheelY: terrainData.height,
+        compression: 0
+      };
+    } else {
+      // Vehicle is grounded or moving downward.
+      // Landing detection is allowed.
+      suspensionData = this.suspension.update(
+        this.physics,
+        terrainData,
+        delta
+      );
+    }
+
+    // 5. Update jump detection.
     const jumpData = this.jumpSystem.update(
       this.physics,
       terrainData,
@@ -175,10 +221,11 @@ export class GameEngine {
       delta
     );
 
-    // Keep airborne state consistent.
-    this.physics.airborne = Boolean(jumpData.airborne);
+    // Synchronize airborne state.
+    this.physics.airborne =
+      Boolean(jumpData.airborne);
 
-    // 6. Update obstacles and collect coins.
+    // 6. Update obstacles.
     const obstacleData = this.obstacles.update(
       this.physics,
       delta
@@ -192,7 +239,7 @@ export class GameEngine {
       delta
     );
 
-    // 8. Update HUD state.
+    // 8. Update HUD.
     this.updateState(
       physicsData,
       obstacleData
@@ -202,6 +249,10 @@ export class GameEngine {
       this.finish();
     }
   }
+
+  // --------------------------------
+  // HUD STATE
+  // --------------------------------
 
   updateState(physicsData, obstacleData) {
     this.state.distance = Math.max(
@@ -231,9 +282,8 @@ export class GameEngine {
       100
     );
 
-    this.state.airborne = Boolean(
-      this.jumpSystem.airborne
-    );
+    this.state.airborne =
+      Boolean(this.jumpSystem.airborne);
 
     this.state.bestJump = Math.max(
       this.state.bestJump,
@@ -244,6 +294,10 @@ export class GameEngine {
       this.state.coins += obstacleData.coins;
     }
   }
+
+  // --------------------------------
+  // RENDER
+  // --------------------------------
 
   draw() {
     this.renderer.render({
@@ -257,8 +311,16 @@ export class GameEngine {
     });
   }
 
+  // --------------------------------
+  // PAUSE
+  // --------------------------------
+
   pause() {
-    if (!this.running || this.paused || this.finished) {
+    if (
+      !this.running ||
+      this.paused ||
+      this.finished
+    ) {
       return;
     }
 
@@ -268,8 +330,16 @@ export class GameEngine {
     this.stopLoop();
   }
 
+  // --------------------------------
+  // RESUME
+  // --------------------------------
+
   resume() {
-    if (!this.running || !this.paused || this.finished) {
+    if (
+      !this.running ||
+      !this.paused ||
+      this.finished
+    ) {
       return;
     }
 
@@ -283,9 +353,17 @@ export class GameEngine {
     );
   }
 
+  // --------------------------------
+  // RESTART
+  // --------------------------------
+
   restart() {
     this.start();
   }
+
+  // --------------------------------
+  // STOP
+  // --------------------------------
 
   stop() {
     this.running = false;
@@ -302,6 +380,10 @@ export class GameEngine {
       this.animationId = null;
     }
   }
+
+  // --------------------------------
+  // FINISH CONDITIONS
+  // --------------------------------
 
   shouldFinish() {
     return (
@@ -326,7 +408,9 @@ export class GameEngine {
     const result = {
       distance: this.state.distance,
       coins: this.state.coins,
-      bestJump: Math.round(this.state.bestJump),
+      bestJump: Math.round(
+        this.state.bestJump
+      ),
       speed: this.state.speed,
       fuel: this.state.fuel,
       condition: this.state.condition,
@@ -335,6 +419,10 @@ export class GameEngine {
 
     this.onFinish(result);
   }
+
+  // --------------------------------
+  // UTILITIES
+  // --------------------------------
 
   getState() {
     return { ...this.state };
@@ -349,7 +437,10 @@ export class GameEngine {
   }
 
   clamp(value, min, max) {
-    return Math.max(min, Math.min(max, value));
+    return Math.max(
+      min,
+      Math.min(max, value)
+    );
   }
 
   destroy() {
