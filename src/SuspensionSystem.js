@@ -17,45 +17,56 @@ export class SuspensionSystem {
 
     this.previousGround = null;
     this.groundVelocity = 0;
+
+    this.contactTolerance = 8;
+    this.wheelOffset = 35;
+    this.bodyOffset = 50;
   }
 
   update(physics, terrainData, delta) {
-    const wheelOffset = 35;
+    const dt = Math.max(0, delta || 0);
 
     const points = terrainData?.points || [];
 
     const leftGround = points.length > 1
       ? this.getGroundHeight(
-          physics.x - wheelOffset,
+          physics.x - this.wheelOffset,
           points
         )
       : (terrainData?.height ?? 390);
 
     const rightGround = points.length > 1
       ? this.getGroundHeight(
-          physics.x + wheelOffset,
+          physics.x + this.wheelOffset,
           points
         )
       : (terrainData?.height ?? 390);
 
-    const ground = (leftGround + rightGround) / 2;
+    const ground =
+      (leftGround + rightGround) / 2;
 
-    // Vehicle's target body position above terrain.
-    const targetY = ground - 50;
+    const targetY = ground - this.bodyOffset;
 
-    const previousY = physics.y;
+    const distanceToGround =
+      targetY - physics.y;
 
-    const verticalSpeed = physics.verticalSpeed || 0;
+    const verticalSpeed =
+      physics.verticalSpeed || 0;
 
-    const distanceToGround = targetY - physics.y;
+    // Do not snap the vehicle to the ground
+    // while it is travelling upward.
+    const movingUpward = verticalSpeed < -5;
 
-    // Ground contact is only allowed when the vehicle
-    // is close to the surface and moving towards it.
+    // Contact is possible only when close to ground
+    // and not moving upward.
     const touchingGround =
-      distanceToGround <= 8 &&
-      verticalSpeed >= -5;
+      !movingUpward &&
+      distanceToGround <= this.contactTolerance &&
+      physics.y <= targetY + this.contactTolerance;
 
     if (touchingGround) {
+      const wasAirborne = physics.airborne;
+
       physics.y = targetY;
 
       if (physics.verticalSpeed > 0) {
@@ -64,11 +75,20 @@ export class SuspensionSystem {
 
       this.grounded = true;
       this.compression = 0;
+
+      // Preserve landing impact before vertical speed
+      // gets reset by the contact resolution.
+      if (wasAirborne) {
+        physics.landingForce = Math.max(
+          physics.landingForce || 0,
+          Math.abs(verticalSpeed)
+        );
+      }
     } else {
       this.grounded = false;
 
-      // Suspension smoothly follows terrain without
-      // pulling an airborne vehicle back to the ground.
+      // Spring visual compression only.
+      // It must not pull the vehicle toward terrain.
       const compressionTarget = this.clamp(
         -distanceToGround,
         -20,
@@ -83,17 +103,16 @@ export class SuspensionSystem {
         this.compression * this.damping;
 
       this.compression +=
-        (springForce - dampingForce) *
-        Math.max(delta, 0);
+        (springForce - dampingForce) * dt;
     }
 
-    // Track ground movement for terrain transitions.
+    // Track terrain movement.
     if (
       this.previousGround !== null &&
-      delta > 0
+      dt > 0
     ) {
       this.groundVelocity =
-        (ground - this.previousGround) / delta;
+        (ground - this.previousGround) / dt;
     }
 
     this.previousGround = ground;
@@ -101,10 +120,15 @@ export class SuspensionSystem {
     this.leftWheelY = leftGround;
     this.rightWheelY = rightGround;
 
-    if (typeof physics.setGrounded === "function") {
+    // Keep physics grounded state synchronized.
+    // setGrounded handles landing transition.
+    if (
+      typeof physics.setGrounded === "function"
+    ) {
       physics.setGrounded(this.grounded);
     } else {
       physics.onGround = this.grounded;
+      physics.airborne = !this.grounded;
     }
 
     return {
@@ -128,13 +152,13 @@ export class SuspensionSystem {
       const b = points[i + 1];
 
       if (x >= a.x && x <= b.x) {
-        const segmentWidth = b.x - a.x;
+        const width = b.x - a.x;
 
-        if (segmentWidth === 0) {
+        if (width === 0) {
           return a.y;
         }
 
-        const t = (x - a.x) / segmentWidth;
+        const t = (x - a.x) / width;
 
         return a.y + (b.y - a.y) * t;
       }
@@ -148,6 +172,9 @@ export class SuspensionSystem {
   }
 
   clamp(value, min, max) {
-    return Math.max(min, Math.min(max, value));
+    return Math.max(
+      min,
+      Math.min(max, value)
+    );
   }
 }
