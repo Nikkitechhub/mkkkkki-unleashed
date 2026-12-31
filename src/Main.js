@@ -47,27 +47,35 @@ class MayhemUnleashed {
     this.engine = null;
     this.input = null;
     this.renderer = null;
+    this.notifyTimer = null;
 
     this.init();
   }
 
   loadNumber(key, fallback) {
-    const value = Number(localStorage.getItem(key));
+    const stored = localStorage.getItem(key);
+
+    if (stored === null || stored.trim() === "") {
+      return fallback;
+    }
+
+    const value = Number(stored);
     return Number.isFinite(value) ? value : fallback;
   }
 
   save() {
-    localStorage.setItem("mayhemCoins", this.coins);
-    localStorage.setItem("mayhemPremium", this.premium);
-    localStorage.setItem("mayhemBest", this.bestDistance);
-    localStorage.setItem("mayhemRaces", this.racesPlayed);
-    localStorage.setItem("mayhemMissions", this.missionsCompleted);
+    localStorage.setItem("mayhemCoins", String(this.coins));
+    localStorage.setItem("mayhemPremium", String(this.premium));
+    localStorage.setItem("mayhemBest", String(this.bestDistance));
+    localStorage.setItem("mayhemRaces", String(this.racesPlayed));
+    localStorage.setItem("mayhemMissions", String(this.missionsCompleted));
   }
 
   init() {
     this.createModules();
     this.setupButtons();
     this.setupSettings();
+
     this.updateWallet();
     this.updateStats();
     this.updateGarage();
@@ -75,6 +83,9 @@ class MayhemUnleashed {
 
     this.showScreen("mainMenu");
     this.hideLoading();
+
+    window.addEventListener("resize", this.handleResize);
+    window.addEventListener("beforeunload", this.handleUnload);
   }
 
   createModules() {
@@ -151,15 +162,11 @@ class MayhemUnleashed {
     });
 
     this.bind("restartRace", "click", () => {
-      this.hideModal("pauseScreen");
       this.startRace();
     });
 
     this.bind("quitRace", "click", () => {
-      this.engine.stop();
-      this.raceActive = false;
-      this.hideModal("pauseScreen");
-      this.showScreen("mainMenu");
+      this.quitRace();
     });
 
     this.bind("continueButton", "click", () => {
@@ -173,25 +180,11 @@ class MayhemUnleashed {
       this.updateGarage();
     });
 
-    this.bind("upgradeEngine", "click", () => {
-      this.upgrade("engine");
-    });
-
-    this.bind("upgradeSuspension", "click", () => {
-      this.upgrade("suspension");
-    });
-
-    this.bind("upgradeTires", "click", () => {
-      this.upgrade("tires");
-    });
-
-    this.bind("upgradeJump", "click", () => {
-      this.upgrade("jump");
-    });
-
-    this.bind("upgradeArmor", "click", () => {
-      this.upgrade("armor");
-    });
+    this.bind("upgradeEngine", "click", () => this.upgrade("engine"));
+    this.bind("upgradeSuspension", "click", () => this.upgrade("suspension"));
+    this.bind("upgradeTires", "click", () => this.upgrade("tires"));
+    this.bind("upgradeJump", "click", () => this.upgrade("jump"));
+    this.bind("upgradeArmor", "click", () => this.upgrade("armor"));
 
     this.bind("repairVehicle", "click", () => {
       this.repairVehicle();
@@ -211,6 +204,11 @@ class MayhemUnleashed {
 
     this.bind("shakeToggle", "change", (e) => {
       this.shakeEnabled = e.target.checked;
+    });
+
+    this.bind("playerName", "change", (e) => {
+      localStorage.setItem("mayhemPlayerName", e.target.value.trim());
+      this.updateProfile();
     });
 
     document.querySelectorAll(".vehicle-card").forEach((card, index) => {
@@ -241,15 +239,20 @@ class MayhemUnleashed {
 
         const name = card.querySelector("h2")?.textContent || "Forest Run";
 
-        if ($("selectedWorldName")) {
-          $("selectedWorldName").textContent = name;
-        }
+        this.setText("selectedWorldName", name);
       });
     });
 
-    this.bind("playerName", "change", (e) => {
-      localStorage.setItem("mayhemPlayerName", e.target.value);
-      this.updateProfile();
+    document.querySelectorAll("[data-screen]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const target = button.dataset.screen;
+
+        if (target) {
+          this.hideModal("pauseScreen");
+          this.hideModal("resultsScreen");
+          this.showScreen(target);
+        }
+      });
     });
   }
 
@@ -260,6 +263,16 @@ class MayhemUnleashed {
       element.addEventListener(event, callback);
     }
   }
+
+  handleResize = () => {
+    if (this.renderer && $("raceScreen")?.classList.contains("active")) {
+      this.renderer.resize();
+    }
+  };
+
+  handleUnload = () => {
+    this.destroy();
+  };
 
   showScreen(id) {
     document.querySelectorAll(".screen").forEach(screen => {
@@ -298,27 +311,14 @@ class MayhemUnleashed {
   }
 
   updateWallet() {
-    if ($("coinBalance")) {
-      $("coinBalance").textContent = this.coins;
-    }
-
-    if ($("premiumBalance")) {
-      $("premiumBalance").textContent = this.premium;
-    }
+    this.setText("coinBalance", this.coins);
+    this.setText("premiumBalance", this.premium);
   }
 
   updateStats() {
-    if ($("bestDistance")) {
-      $("bestDistance").textContent = this.bestDistance;
-    }
-
-    if ($("racesPlayed")) {
-      $("racesPlayed").textContent = this.racesPlayed;
-    }
-
-    if ($("missionsCompleted")) {
-      $("missionsCompleted").textContent = this.missionsCompleted;
-    }
+    this.setText("bestDistance", this.bestDistance);
+    this.setText("racesPlayed", this.racesPlayed);
+    this.setText("missionsCompleted", this.missionsCompleted);
   }
 
   changeVehicle(direction) {
@@ -333,19 +333,11 @@ class MayhemUnleashed {
     const name = this.vehicleNames[this.selectedVehicle];
     const icon = this.vehicleIcons[this.selectedVehicle];
 
-    if ($("garageVehicleName")) {
-      $("garageVehicleName").textContent = name;
-    }
-
-    if ($("garageVehiclePreview")) {
-      $("garageVehiclePreview").textContent = icon;
-    }
+    this.setText("garageVehicleName", name);
+    this.setText("garageVehiclePreview", icon);
 
     document.querySelectorAll(".vehicle-card").forEach((card, index) => {
-      card.classList.toggle(
-        "selected",
-        index === this.selectedVehicle
-      );
+      card.classList.toggle("selected", index === this.selectedVehicle);
     });
 
     this.updateUpgradeDisplay();
@@ -372,7 +364,10 @@ class MayhemUnleashed {
     this.updateWallet();
     this.updateUpgradeDisplay();
 
-    this.notify("Upgrade Complete", `${type} upgraded to level ${this.upgrades[type]}.`);
+    this.notify(
+      "Upgrade Complete",
+      `${type} upgraded to level ${this.upgrades[type]}.`
+    );
   }
 
   updateUpgradeDisplay() {
@@ -423,7 +418,10 @@ class MayhemUnleashed {
   }
 
   startRace() {
-    if (!this.engine) return;
+    if (!this.engine) {
+      this.notify("Game Error", "The race engine could not be initialized.");
+      return;
+    }
 
     this.hideModal("pauseScreen");
     this.hideModal("resultsScreen");
@@ -432,7 +430,13 @@ class MayhemUnleashed {
 
     this.raceActive = true;
 
-    this.engine.start();
+    // Wait for the race screen to become visible before sizing the canvas.
+    requestAnimationFrame(() => {
+      if (!this.raceActive || !this.renderer) return;
+
+      this.renderer.resize();
+      this.engine.start();
+    });
 
     this.notify("Race Started", "Good luck, driver!");
   }
@@ -452,6 +456,17 @@ class MayhemUnleashed {
     }
   }
 
+  quitRace() {
+    if (this.engine) {
+      this.engine.stop();
+    }
+
+    this.raceActive = false;
+    this.hideModal("pauseScreen");
+    this.hideModal("resultsScreen");
+    this.showScreen("mainMenu");
+  }
+
   updateRaceHUD(state) {
     this.setText("raceSpeed", state.speed);
     this.setText("raceDistance", state.distance);
@@ -464,7 +479,10 @@ class MayhemUnleashed {
 
   setText(id, value) {
     const element = $(id);
-    if (element) element.textContent = value;
+
+    if (element) {
+      element.textContent = value;
+    }
   }
 
   setBar(id, value) {
@@ -479,7 +497,6 @@ class MayhemUnleashed {
     this.raceActive = false;
 
     this.racesPlayed++;
-
     this.coins += result.coins;
 
     this.bestDistance = Math.max(
@@ -512,8 +529,10 @@ class MayhemUnleashed {
     const name =
       localStorage.getItem("mayhemPlayerName") || "Rookie Driver";
 
-    if ($("playerName") && document.activeElement !== $("playerName")) {
-      $("playerName").value = name;
+    const playerName = $("playerName");
+
+    if (playerName && document.activeElement !== playerName) {
+      playerName.value = name;
     }
 
     this.setText("profileRaces", this.racesPlayed);
@@ -532,11 +551,7 @@ class MayhemUnleashed {
   }
 
   notify(title, message) {
-    const container = $("notificationContainer");
-    if (!container) return;
-
     const notification = $("gameNotification");
-
     if (!notification) return;
 
     this.setText("notificationTitle", title);
@@ -552,6 +567,9 @@ class MayhemUnleashed {
   }
 
   destroy() {
+    window.removeEventListener("resize", this.handleResize);
+    window.removeEventListener("beforeunload", this.handleUnload);
+
     if (this.engine) this.engine.destroy();
     if (this.input) this.input.destroy();
     if (this.renderer) this.renderer.destroy();
