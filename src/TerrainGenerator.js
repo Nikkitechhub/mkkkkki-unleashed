@@ -3,21 +3,31 @@ export class TerrainGenerator {
   constructor() {
     this.segmentSize = 50;
     this.seed = 42;
+
+    this.rampPeriod = 1800;
+    this.rampHeight = 110;
+
     this.reset();
   }
 
   reset() {
     this.seed = 42;
     this.offset = 0;
-    this.lastX = -100;
     this.points = [];
 
-    for (let x = -200; x <= 1500; x += this.segmentSize) {
+    for (
+      let x = -200;
+      x <= 1500;
+      x += this.segmentSize
+    ) {
       this.points.push({
         x,
         y: this.generateHeight(x)
       });
     }
+
+    // IMPORTANT: Continue from the last existing point.
+    this.lastX = this.points[this.points.length - 1].x;
   }
 
   random() {
@@ -28,41 +38,66 @@ export class TerrainGenerator {
     return this.seed / 4294967296;
   }
 
-  // Smooth terrain with hills, valleys and ramps.
-  generateHeight(x) {
-    const wave1 = Math.sin(x * 0.0018) * 75;
-    const wave2 = Math.sin(x * 0.0045) * 28;
-    const wave3 = Math.sin(x * 0.009) * 12;
+  smoothStep(t) {
+    t = Math.max(0, Math.min(1, t));
 
-    // Occasional smooth ramp sections.
-    const ramp1 = this.rampShape(x, 1800, 500, 65);
-    const ramp2 = this.rampShape(x, 4200, 600, 85);
-    const ramp3 = this.rampShape(x, 7200, 550, 70);
+    return t * t * (3 - 2 * t);
+  }
+
+  // Repeating ramp profile.
+  // Canvas Y increases downward, so negative height
+  // creates an elevated ramp.
+  rampShape(x) {
+    const period = this.rampPeriod;
+
+    const position =
+      ((x % period) + period) % period;
+
+    const height = this.rampHeight;
+
+    // Flat approach.
+    if (position < 300) {
+      return 0;
+    }
+
+    // Upward ramp.
+    if (position < 650) {
+      const t = (position - 300) / 350;
+
+      return -height * this.smoothStep(t);
+    }
+
+    // Ramp top.
+    if (position < 780) {
+      return -height;
+    }
+
+    // Downward landing slope.
+    if (position < 1130) {
+      const t = (position - 780) / 350;
+
+      return -height * (
+        1 - this.smoothStep(t)
+      );
+    }
+
+    // Flat terrain after landing.
+    return 0;
+  }
+
+  generateHeight(x) {
+    const wave1 = Math.sin(x * 0.0018) * 65;
+    const wave2 = Math.sin(x * 0.0045) * 22;
+    const wave3 = Math.sin(x * 0.009) * 8;
+
+    const ramp = this.rampShape(x);
 
     return (
       390 +
       wave1 +
       wave2 +
       wave3 +
-      ramp1 +
-      ramp2 +
-      ramp3
-    );
-  }
-
-  rampShape(x, center, width, height) {
-    const distance = Math.abs(x - center);
-
-    if (distance >= width) {
-      return 0;
-    }
-
-    const progress = distance / width;
-
-    // Smooth raised ramp profile.
-    return height * Math.pow(
-      1 - progress * progress,
-      2
+      ramp
     );
   }
 
@@ -71,6 +106,7 @@ export class TerrainGenerator {
 
     const requiredX = vehicleX + 1400;
 
+    // Generate new points in correct order.
     while (this.lastX < requiredX) {
       this.lastX += this.segmentSize;
 
@@ -80,18 +116,16 @@ export class TerrainGenerator {
       });
     }
 
-    // Remove terrain far behind the vehicle.
+    // Keep enough terrain behind the vehicle.
     while (
-      this.points.length > 0 &&
-      this.points[0].x < vehicleX - 1000
+      this.points.length > 2 &&
+      this.points[1].x < vehicleX - 1000
     ) {
       this.points.shift();
     }
 
-    const currentHeight = this.getHeight(vehicleX);
-
     return {
-      height: currentHeight,
+      height: this.getHeight(vehicleX),
       slope: this.getSlope(vehicleX),
       points: this.points,
       worldX: vehicleX,
@@ -102,10 +136,7 @@ export class TerrainGenerator {
   getHeight(x) {
     const index = this.findSegment(x);
 
-    if (
-      index < 0 ||
-      index >= this.points.length - 1
-    ) {
+    if (index < 0) {
       return this.generateHeight(x);
     }
 
@@ -124,6 +155,14 @@ export class TerrainGenerator {
   }
 
   findSegment(x) {
+    if (
+      this.points.length < 2 ||
+      x < this.points[0].x ||
+      x > this.points[this.points.length - 1].x
+    ) {
+      return -1;
+    }
+
     let low = 0;
     let high = this.points.length - 1;
 
@@ -137,22 +176,19 @@ export class TerrainGenerator {
       }
     }
 
-    if (
-      this.points.length < 2 ||
-      x < this.points[0].x ||
-      x > this.points[this.points.length - 1].x
-    ) {
-      return -1;
-    }
-
     return low;
   }
 
   getSlope(x) {
-    const sampleDistance = 10;
+    const sampleDistance = 20;
 
-    const left = this.getHeight(x - sampleDistance);
-    const right = this.getHeight(x + sampleDistance);
+    const left = this.getHeight(
+      x - sampleDistance
+    );
+
+    const right = this.getHeight(
+      x + sampleDistance
+    );
 
     const slopeValue =
       (right - left) / (sampleDistance * 2);
