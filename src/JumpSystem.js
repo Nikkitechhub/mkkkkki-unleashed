@@ -6,53 +6,108 @@ export class JumpSystem {
 
   reset() {
     this.airborne = false;
+
     this.jumpStartY = 0;
     this.jumpHeight = 0;
     this.airTime = 0;
+
     this.bestJump = 0;
+
     this.previousGrounded = true;
+    this.landed = false;
+
+    this.landingForce = 0;
   }
 
   update(physics, terrainData, suspensionData, delta) {
-    const grounded = suspensionData.grounded;
+    const grounded = Boolean(suspensionData?.grounded);
+
+    this.landed = false;
+
+    // --------------------------------
+    // 1. Detect takeoff
+    // --------------------------------
 
     if (!grounded && this.previousGrounded) {
       this.airborne = true;
+
       this.jumpStartY = physics.y;
       this.jumpHeight = 0;
       this.airTime = 0;
+
+      this.landingForce = 0;
     }
 
-    if (this.airborne) {
+    // --------------------------------
+    // 2. Update airborne movement
+    // --------------------------------
+
+    if (this.airborne && !grounded) {
       this.airTime += delta;
 
       this.jumpHeight = Math.max(
         0,
-        (this.jumpStartY - physics.y)
+        this.jumpStartY - physics.y
+      );
+
+      this.bestJump = Math.max(
+        this.bestJump,
+        this.jumpHeight
       );
     }
 
+    // --------------------------------
+    // 3. Detect landing
+    // --------------------------------
+
     if (grounded && this.airborne) {
+      this.landingForce = Math.abs(
+        physics.verticalSpeed || 0
+      );
+
       this.bestJump = Math.max(
         this.bestJump,
         this.jumpHeight
       );
 
-      physics.applyLandingDamage(
-        Math.abs(physics.verticalSpeed)
-      );
+      if (typeof physics.applyLandingDamage === "function") {
+        physics.applyLandingDamage(this.landingForce);
+      }
 
       this.airborne = false;
+      this.landed = true;
+
+      this.airTime = Math.max(0, this.airTime);
     }
 
+    // --------------------------------
+    // 4. Synchronize physics state
+    // --------------------------------
+
+    physics.airborne = this.airborne;
+
     this.previousGrounded = grounded;
+
+    // --------------------------------
+    // 5. Return jump information
+    // --------------------------------
 
     return {
       airborne: this.airborne,
       jumpHeight: this.jumpHeight,
       airTime: this.airTime,
       bestJump: this.bestJump,
-      landed: grounded && !this.airborne
+      landingForce: this.landingForce,
+      landed: this.landed
+    };
+  }
+
+  getStats() {
+    return {
+      airborne: this.airborne,
+      jumpHeight: this.jumpHeight,
+      airTime: this.airTime,
+      bestJump: this.bestJump
     };
   }
 }
